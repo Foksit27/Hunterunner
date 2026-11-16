@@ -1,0 +1,52 @@
+# Виртуальное окружение
+.venv/
+venv/
+env/
+ENV/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+
+# Сборка и упаковка
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Тесты и покрытие
+.pytest_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Инструменты разработки
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Редакторы и IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Переменные окружения и секреты
+.env
+.env.*
+
+# Логи
+*.log
+
+# Временные файлы ОС
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Сохранения игры и временные данные
+saves/
+*.save
