@@ -15,14 +15,12 @@
 Подключена карта `data/maps/gameworld_dungeon.tmx` (57×48 тайлов по 64 px,
 мир 3648×3072). Загрузка и отрисовка — в `game/map.py` (класс `GameMap`):
 
-- слой `Ground` читается из CSV-данных TMX и рисуется тайлами;
-- слой `Objects` рисуется прямоугольниками-заглушками;
+- слой `Ground` рисуется тайлами из `data/graphics/tilesets/dungeon_tiles.png`;
+- слой `Objects` рисуется картинками из `data/graphics/objects/*.png`
+  (учитываются отражения тайлов);
 - из слоя `Entities` берётся точка старта игрока (`Player`);
 - камера ограничена размерами карты (`AllSprites.set_world_bounds`).
 
-Настоящих тайлсетов в проекте нет: TMX ссылается на
-`data/tilesets/world_tileset_dungeon.tsx`, `data/tilesets/Objects.tsx` и
-картинки `data/graphics/objects/*.png`, но этих файлов нет ни в репозитории,
-ни в истории git. Поэтому тайлы и объекты пока рисуются заглушками по данным
-TMX. Когда файлы тайлсетов появятся — можно перейти на `pytmx` без изменения
-остального кода.
+Загрузка идёт через `pytmx` (`load_pygame`) по файлам
+`data/tilesets/world_tileset_dungeon.tsx` и `data/tilesets/Objects.tsx`.
+Карта `gameworld_forest.tmx` пока не подключена.

@@ -1,144 +1,99 @@
 from settings import *
-import colorsys
-import random
-import xml.etree.ElementTree as ET
+from pytmx.util_pygame import load_pygame, handle_transformation
 
 
 class GameMap:
-    """Карта из Tiled (.tmx): фон из тайлов, декор и точка старта игрока.
+    """Карта из Tiled (.tmx): тайлы пола, объекты и точка старта игрока.
 
-    Настоящие тайлсеты (data/tilesets/*.tsx и data/graphics) в проект не входят,
-    поэтому тайлы и объекты рисуются заглушками по данным TMX.
+    Картинки и тайлсеты загружаются через pytmx из data/tilesets и
+    data/graphics. Всё один раз рендерится в общий Surface мира.
     """
 
     def __init__(self, path):
-        root = ET.parse(path).getroot()
-        self.width = int(root.get("width"))
-        self.height = int(root.get("height"))
-        self.tile_width = int(root.get("tilewidth"))
-        self.tile_height = int(root.get("tileheight"))
+        self.tmx = load_pygame(path)
+        self.width = self.tmx.width
+        self.height = self.tmx.height
+        self.tile_width = self.tmx.tilewidth
+        self.tile_height = self.tmx.tileheight
         self.world_width = self.width * self.tile_width
         self.world_height = self.height * self.tile_height
 
         self.player_spawn = (self.world_width // 2, self.world_height // 2)
-        self.ground = []
         self.objects = []
 
-        for layer in root.findall("layer"):
-            if layer.get("name") == "Ground":
-                self.ground = self._read_csv(layer.find("data").text)
-
-        for group in root.findall("objectgroup"):
-            name = group.get("name")
-            if name == "Objects":
-                for obj in group.findall("object"):
-                    gid = int(obj.get("gid", 0)) & 0x1FFFFFFF   # сбрасываем флаги отражения
-                    if not gid:
-                        continue
-                    self.objects.append((
-                        gid,
-                        float(obj.get("x")),
-                        float(obj.get("y")),
-                        float(obj.get("width", 0)),
-                        float(obj.get("height", 0)),
-                    ))
-            elif name == "Entities":
-                for obj in group.findall("object"):
-                    if obj.get("name") == "Player":
-                        self.player_spawn = (
-                            int(float(obj.get("x"))),
-                            int(float(obj.get("y"))),
-                        )
+        # флаги отражения/поворота тайлов по внутренним gid pytmx
+        self._flags = {}
+        for key, value in self.tmx.imagemap.items():
+            flags = key[1]
+            if hasattr(flags, "flipped_horizontally"):
+                self._flags[value[0]] = flags
 
         self.surface = self._render()
 
-    def _read_csv(self, text):
-        ids = [
-            int(value)
-            for value in text.replace("\n", "").replace("\r", "").split(",")
-            if value.strip()
-        ]
-        return [
-            ids[row * self.width:(row + 1) * self.width]
-            for row in range(self.height)
-        ]
+    def _is_flipped(self, flags):
+        return bool(flags) and (
+            flags.flipped_horizontally
+            or flags.flipped_vertically
+            or flags.flipped_diagonally
+        )
+
+    def _tile_surface(self, gid, cache):
+        if gid in cache:
+            return cache[gid]
+        tile = self.tmx.get_tile_image_by_gid(gid)
+        flags = self._flags.get(gid)
+        if tile is not None and flags is not None and self._is_flipped(flags):
+            tile = handle_transformation(tile, flags)
+        cache[gid] = tile
+        return tile
 
     def _render(self):
         surface = pygame.Surface((self.world_width, self.world_height)).convert()
         surface.fill((14, 16, 26))
 
-        # самый частый тайл Ground считаем полом, остальные — стенами/декором
-        counts = {}
-        for row in self.ground:
-            for gid in row:
-                if gid:
-                    counts[gid] = counts.get(gid, 0) + 1
-        floor_gid = max(counts, key=counts.get) if counts else -1
-
+        # слой(и) тайлов
         cache = {}
-        for row_index, row in enumerate(self.ground):
-            for col_index, gid in enumerate(row):
-                if not gid:
-                    continue
-                if gid not in cache:
-                    cache[gid] = self._make_tile(gid, gid == floor_gid)
-                surface.blit(
-                    cache[gid],
-                    (col_index * self.tile_width, row_index * self.tile_height),
-                )
+        for layer in self.tmx.visible_tile_layers:
+            layer = self.tmx.layers[layer]
+            for y, row in enumerate(layer.data):
+                for x, gid in enumerate(row):
+                    if not gid:
+                        continue
+                    tile = self._tile_surface(gid, cache)
+                    if tile is not None:
+                        surface.blit(
+                            tile,
+                            (x * self.tile_width, y * self.tile_height),
+                        )
 
-        for gid, x, y, w, h in self.objects:
-            self._draw_object(surface, gid, x, y, w, h)
+        # слой объектов (деревья, колонны, камни, сундуки и т.п.)
+        objects_layer = self._find_layer("Objects")
+        if objects_layer is not None:
+            for obj in objects_layer:
+                image = obj.image
+                if image is None:
+                    continue
+                flags = self._flags.get(obj.gid)
+                if flags is not None and self._is_flipped(flags):
+                    image = handle_transformation(image, flags)
+                pos = (round(obj.x), round(obj.y))
+                self.objects.append((image, pos))
+                surface.blit(image, pos)
+
+        # точка старта игрока из слоя Entities
+        entities_layer = self._find_layer("Entities")
+        if entities_layer is not None:
+            for obj in entities_layer:
+                if obj.name == "Player":
+                    self.player_spawn = (int(obj.x), int(obj.y))
 
         return surface
 
-    def _make_tile(self, gid, is_floor):
-        w, h = self.tile_width, self.tile_height
-        tile = pygame.Surface((w, h)).convert()
-        rnd = random.Random(gid)
-
-        if is_floor:
-            tile.fill((34, 38, 56))
-            pygame.draw.rect(tile, (26, 30, 46), (0, 0, w, h), 1)
-            for _ in range(5):
-                px = rnd.randrange(max(1, w - 4))
-                py = rnd.randrange(max(1, h - 4))
-                tile.fill((42, 46, 66), (px, py, 4, 4))
-            return tile
-
-        palette = [
-            (72, 78, 102), (60, 66, 88), (86, 88, 110),
-            (56, 60, 80), (94, 90, 106), (68, 74, 92),
-        ]
-        base = palette[gid % len(palette)]
-        lighter = tuple(min(255, c + 22) for c in base)
-        darker = tuple(max(0, c - 22) for c in base)
-
-        tile.fill(base)
-        pygame.draw.rect(tile, lighter, (0, 0, w, 6))
-        pygame.draw.rect(tile, darker, (0, h - 8, w, 8))
-        pygame.draw.rect(tile, darker, (0, 0, w, h), 1)
-        for _ in range(4):
-            px = rnd.randrange(0, max(1, w - 14))
-            py = rnd.randrange(10, max(11, h - 16))
-            tile.fill(darker, (px, py, 12, 4))
-        return tile
-
-    def _draw_object(self, surface, gid, x, y, width, height):
-        # у tile-объектов Tiled x, y — нижний левый угол
-        w = max(12, round(width))
-        h = max(12, round(height))
-        rect = pygame.Rect(round(x), round(y - h), w, h)
-
-        rnd = random.Random(gid)
-        color = colorsys.hsv_to_rgb(rnd.random(), 0.45, 0.60)
-        color = tuple(int(c * 255) for c in color)
-        dark = tuple(int(c * 0.55) for c in color)
-        light = tuple(min(255, int(c * 1.3) + 25) for c in color)
-
-        pygame.draw.rect(surface, dark, rect)
-        pygame.draw.rect(surface, color, rect.inflate(-6, -6))
-        pygame.draw.rect(surface, light, rect.inflate(-6, -6), 2)
+    def _find_layer(self, name):
+        try:
+            return self.tmx.get_layer_by_name(name)
+        except ValueError:
+            return None
 
     def draw(self, surface, camera_offset):
         surface.blit(self.surface, camera_offset)
